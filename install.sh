@@ -77,6 +77,22 @@ for f in i386-windows/cudart32_65.dll i386-windows/nvcuda.dll x86_64-unix/cudart
          x86_64-unix/libphysxbridge.so nvapi/i386-windows/nvapi.dll; do
     [ -f "$WINE_FILES/$f" ] || die "missing $WINE_FILES/$f"
 done
+# optional AMD payload: ZLUDA's libcuda + the HIP/ROCm runtime closure
+ZL=""
+if [ -d "$WINE_FILES/x86_64-unix/physx-zluda" ]; then
+    ZL="$WINE_FILES/x86_64-unix/physx-zluda"
+elif [ -d "$HERE/payload/x86_64-unix/physx-zluda" ]; then
+    ZL="$HERE/payload/x86_64-unix/physx-zluda"
+fi
+if [ -n "$ZL" ]; then
+    [ -f "$ZL/libnvcuda.so" ] || die "missing $ZL/libnvcuda.so"
+    [ -f "$ZL/libamdhip64.so.7" ] || die "missing $ZL/libamdhip64.so.7"
+else
+    for v in /sys/class/drm/*/device/vendor; do
+        [ -f "$v" ] && [ "$(cat "$v")" = "0x1002" ] &&
+            echo "install.sh: warning: AMD GPU found but no physx-zluda payload (AMD PhysX needs it)" >&2 && break
+    done
+fi
 
 # ---- the Proton to start from ----
 usable() { # a Valve-style Proton with WoW64 support and the two places physx_bridge.py hooks into
@@ -122,6 +138,14 @@ W="$NEW/files/lib/wine"
 install -m 755 "$WINE_FILES/i386-windows/cudart32_65.dll" "$WINE_FILES/i386-windows/nvcuda.dll" "$W/i386-windows/"
 install -m 755 "$WINE_FILES/x86_64-unix/cudart32_65.so" "$WINE_FILES/x86_64-unix/nvcuda.so" \
     "$WINE_FILES/x86_64-unix/libphysxbridge.so" "$W/x86_64-unix/"
+if [ -n "$ZL" ]; then
+    rm -rf "$W/x86_64-unix/physx-zluda"
+    mkdir -p "$W/x86_64-unix/physx-zluda"
+    cp -a "$ZL/." "$W/x86_64-unix/physx-zluda/"
+    # libnvcuda.so links the unversioned soname libamdhip64.so
+    [ -e "$W/x86_64-unix/physx-zluda/libamdhip64.so" ] ||
+        ln -s libamdhip64.so.7 "$W/x86_64-unix/physx-zluda/libamdhip64.so"
+fi
 # like Proton's own DLLs: Proton links it into each prefix, and its Wine only loads builtins that have that file
 ln -sfn ../../../../../lib/wine/i386-windows/cudart32_65.dll "$NEW/files/share/default_pfx/drive_c/windows/syswow64/cudart32_65.dll"
 for n in "$W/nvapi/i386-windows" "$W/nvidia-libs/nvapi/i386-windows"; do # DXVK-NVAPI, kept as nvapi_dxvk.dll
@@ -163,15 +187,17 @@ with open(new + "/version", "w") as f:  # Proton logs it ("Proton: ...")
     f.write("%s %s+physx-bridge-%s\n" % (stamp, base_version, version))
 EOF
 
+ZL_NOTE=""
+[ -n "$ZL" ] && ZL_NOTE=$'  files/lib/wine/x86_64-unix/physx-zluda/            ZLUDA libnvcuda.so + HIP runtime (AMD)\n'
 cat > "$NEW/$MARKER" <<EOF
 Proton PhysX: physx-bridge $VERSION added to a copy of "$(basename "$BASE")" ($BASE_VERSION),
-made by install.sh on $(date -I). GPU PhysX for old 32-bit games on NVIDIA GPUs without 32-bit CUDA.
+made by install.sh on $(date -I). GPU PhysX for old 32-bit games on NVIDIA (CUDA) and AMD (ZLUDA/HIP) GPUs.
 
 Added or changed in this copy (the original is untouched):
   physx_bridge.py                                   per-game setup, called from two lines in proton
   files/lib/wine/i386-windows/cudart32_65.dll, nvcuda.dll
   files/lib/wine/x86_64-unix/cudart32_65.so, nvcuda.so, libphysxbridge.so
-  files/lib/wine/*nvapi/i386-windows/nvapi.dll      wrapper; Proton's DXVK-NVAPI is beside it as nvapi_dxvk.dll
+${ZL_NOTE}  files/lib/wine/*nvapi/i386-windows/nvapi.dll      wrapper; Proton's DXVK-NVAPI is beside it as nvapi_dxvk.dll
   files/share/default_pfx/drive_c/windows/syswow64/cudart32_65.dll (link)
   compatibilitytool.vdf, version                    name
 

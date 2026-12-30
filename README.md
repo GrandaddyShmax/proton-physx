@@ -2,6 +2,7 @@
 
 **GPU PhysX for old 32-bit games on GeForce RTX 50 cards, on Linux.**
 
+
 Games from roughly 2007–2015 — Mirror's Edge, the Batman Arkham games, Borderlands 2, Mafia II, Metro 2033,
 Alice: Madness Returns — run their PhysX effects (shattering glass, cloth, smoke, debris, fluid) as **32-bit
 CUDA** code. RTX 50 (Blackwell) dropped 32-bit CUDA support, so on a 5090 those effects fall back to the CPU
@@ -11,6 +12,35 @@ games in its **Windows** driver only.
 Proton PhysX does it on Linux, for any PhysX 2.x game, by converting PhysX's 32-bit GPU code to 64-bit at load
 time and routing its CUDA calls to your normal 64-bit driver. No NVIDIA files are redistributed, nothing runs
 as root, and removing it is deleting one folder.
+
+## AMD support (work in progress)
+
+The NVIDIA path (and older NVIDIA cards) stays unchanged; the AMD path uses ZLUDA and HIP:
+
+- `PHYSX_BRIDGE_DRIVER=zluda` makes the bridge load ZLUDA's Linux `libcuda` instead of
+  NVIDIA's `libcuda.so.1`.
+- ZLUDA's Linux libcuda currently exports its VMM entry points as stubs, so the bridge's
+  4 GB fake-32-bit-pointer window is reserved and mapped through HIP VMM directly
+  (`src/bridge/hipvmm.c`), while kernels, copies and the rest of the CUDA API stay on
+  ZLUDA.
+- The PTX converter now also moves module `.const` variables into the global window and
+  rewrites their `.const` accesses to `.global`, because ZLUDA rejects 32-bit register
+  indexing into `.const` under 64-bit PTX.
+- The installer copies the bundled `physx-zluda` payload (ZLUDA `libnvcuda.so`, HIP
+  runtime, HSA runtime, comgr and their licenses) into the Proton copy when present.
+  The bundled ROCm libraries require glibc 2.38 or newer; the comgr library comes from
+  the official ROCm 7.2.2 Ubuntu 24.04 package so the stack also loads inside umu's
+  Steam Runtime 4 (glibc 2.41).
+- On AMD, `nvapi.dll` exposes one synthetic PhysX GPU handle and ID matching the
+  bridge's `cuDeviceGetAttribute` answers, and the launcher installs its `nvapi.dll`,
+  `nvcuda.dll` and `cudart32_65.dll` overrides even when GE-Proton disables NVAPI or
+  runs in `runinprefix` mode.
+- On an RX 9060 XT (gfx1200) test machine the bridge and all 17 PhysX 9.23 CUDA
+  6.5 modules load, all 99 texture references bind, all 7 constants read back, the scan
+  kernels compute the prefix sum correctly, and the bridge selftest passes 47/47 with
+  ZLUDA `v7-preview.29` and the bundled ROCm 7.2 HIP runtime. One allocator stress case
+  still fails intermittently on ZLUDA/HIP and is under investigation. Real-game testing
+  is still in progress.
 
 ## Status
 

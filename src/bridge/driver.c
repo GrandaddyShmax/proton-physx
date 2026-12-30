@@ -82,6 +82,10 @@ static CUresult nvapi_gpu_id(int *value, int dev)
 {
     int domain = 0, bus = 0, device = 0;
     CUresult r;
+    if (drv_is_zluda()) {
+        *value = 1; /* matches the synthetic AMD GPU handle in nvapi.dll */
+        return CUDA_SUCCESS;
+    }
     LOCK();
     r = core_driver();
     UNLOCK();

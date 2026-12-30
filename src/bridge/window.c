@@ -54,7 +54,8 @@ CUresult win_init(void)
         return r;
     }
     while (((size_t)1 << W.shift) < gran) W.shift++;
-    if (((size_t)1 << W.shift) != gran || W.shift < 16 || W.shift > 24) {
+    if (W.shift < 16) W.shift = 16; /* HIP on AMD reports a 4 KB granularity; use 64 KB chunks */
+    if (((size_t)1 << W.shift) % gran || W.shift > 24) {
         pxb_log(LOG_ERR, "unexpected VMM granularity %zu", gran);
         return CUDA_ERROR_NOT_SUPPORTED;
     }
@@ -81,7 +82,7 @@ CUresult win_init(void)
     if (win_base != WIN_HINT)
         pxb_log(LOG_INFO, "window at %#llx, not at the usual %#llx: GPU code gets recompiled this run",
                 win_base, WIN_HINT);
-    pxb_log(LOG_INFO, "device window %#llx, %u chunks of %zu KB", win_base, W.nchunks, gran >> 10);
+    pxb_log(LOG_INFO, "device window %#llx, %u chunks of %zu KB", win_base, W.nchunks, chunk_bytes() >> 10);
     return CUDA_SUCCESS;
 }
 
