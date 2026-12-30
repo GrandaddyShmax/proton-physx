@@ -156,8 +156,28 @@ struct pxb_drv {
 
 extern struct pxb_drv drv;
 
-/* Loads libcuda.so.1 and resolves every entry point (once; it stays loaded). Returns CUDA_SUCCESS or an error. */
+/* Loads the CUDA driver library and resolves every entry point (once; it stays loaded).
+ * Default is NVIDIA's libcuda.so.1. PHYSX_BRIDGE_DRIVER=zluda selects ZLUDA's libcuda on
+ * AMD, with the VMM entry points backed by HIP (see hipvmm.c). Returns CUDA_SUCCESS or an error. */
 CUresult drv_load(void);
+int hipvmm_init(const char *path);
+CUresult hipvmm_cuMemGetAllocationGranularity(size_t *gran, const CUmemAllocationProp *prop, int option);
+CUresult hipvmm_cuMemAddressReserve(CUdeviceptr *ptr, size_t size, size_t align, CUdeviceptr addr, unsigned long long flags);
+CUresult hipvmm_cuMemAddressFree(CUdeviceptr ptr, size_t size);
+CUresult hipvmm_cuMemCreate(CUmemGenericAllocationHandle *handle, size_t size, const CUmemAllocationProp *prop, unsigned long long flags);
+CUresult hipvmm_cuMemRelease(CUmemGenericAllocationHandle handle);
+CUresult hipvmm_cuMemMap(CUdeviceptr ptr, size_t size, size_t offset, CUmemGenericAllocationHandle handle, unsigned long long flags);
+CUresult hipvmm_cuMemUnmap(CUdeviceptr ptr, size_t size);
+CUresult hipvmm_cuMemSetAccess(CUdeviceptr ptr, size_t size, const CUmemAccessDesc *desc, size_t count);
+CUresult hipvmm_cuMemsetD8_v2(CUdeviceptr dst, unsigned char value, size_t count);
+CUresult hipvmm_cuCtxSynchronize(void);
+CUresult hipvmm_cuMemcpyHtoD_v2(CUdeviceptr dst, const void *src, size_t n);
+CUresult hipvmm_cuMemcpyDtoH_v2(void *dst, CUdeviceptr src, size_t n);
+CUresult hipvmm_cuMemcpyDtoD_v2(CUdeviceptr dst, CUdeviceptr src, size_t n);
+CUresult hipvmm_cuMemcpyHtoDAsync_v2(CUdeviceptr dst, const void *src, size_t n, CUstream s);
+CUresult hipvmm_cuMemcpyDtoHAsync_v2(void *dst, CUdeviceptr src, size_t n, CUstream s);
+CUresult hipvmm_cuMemcpyDtoDAsync_v2(CUdeviceptr dst, CUdeviceptr src, size_t n, CUstream s);
 const char *drv_error_name(CUresult r);
+int drv_is_zluda(void);
 
 #endif

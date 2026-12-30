@@ -467,7 +467,7 @@ static void record_decl(conv *c, const decl *d, int module_scope, uint32_t *next
         int has_init = punct(&t[i], '=');
         ent *x = lookup(c, &c->syms, t[name].s, t[name].n, 1);
         x->space = d->tex ? SP_TEX : d->space;
-        int move = module_scope && d->space == SP_GLOBAL && !d->tex;
+        int move = module_scope && (d->space == SP_GLOBAL || d->space == SP_CONST) && !d->tex;
         if (move && d->linkage_extern) fail(c, t[name].line, ".extern .global variables are not supported");
         if (move) {
             int es = d->esize * d->vec;
@@ -647,18 +647,26 @@ static void opcode_with_space(const insn *in, int sp, char *buf, size_t cap)
     const char *spname = sp == SP_SHARED ? "shared" : sp == SP_LOCAL ? "local" : sp == SP_GLOBAL ? "global" : NULL;
     size_t n = snprintf(buf, cap, "%s", in->head);
     int k = 0;
+    static const char *const spaces[] = { "global", "shared", "local", "const", "param", "tex", "generic" };
     for (; k < in->nmods; k++) {
-        int q = 0;
+        int q = 0, state = 0;
         for (unsigned b = 0; b < sizeof before / sizeof *before; b++)
             if (in->modn[k] == (int)strlen(before[b]) && !memcmp(in->mods[k], before[b], in->modn[k])) q = 1;
+        if (sp != SP_NONE)
+            for (unsigned b = 0; b < sizeof spaces / sizeof *spaces; b++)
+                if (in->modn[k] == (int)strlen(spaces[b]) && !memcmp(in->mods[k], spaces[b], in->modn[k])) state = 1;
         if (!q) break;
+        if (state) continue;
         if (sp == SP_LOCAL && in->modn[k] == 8 && !memcmp(in->mods[k], "volatile", 8)) continue;
         n += snprintf(buf + n, cap - n, ".%.*s", in->modn[k], in->mods[k]);
     }
     if (spname) n += snprintf(buf + n, cap - n, ".%s", spname);
     for (; k < in->nmods; k++) {
         int drop = 0;
-        if (sp == SP_SHARED || sp == SP_LOCAL)
+        if (sp != SP_NONE)
+            for (unsigned b = 0; b < sizeof spaces / sizeof *spaces; b++)
+                if (in->modn[k] == (int)strlen(spaces[b]) && !memcmp(in->mods[k], spaces[b], in->modn[k])) drop = 1;
+        if ((sp == SP_SHARED || sp == SP_LOCAL) && !drop)
             for (unsigned b = 0; b < sizeof cache / sizeof *cache; b++)
                 if (in->modn[k] == (int)strlen(cache[b]) && !memcmp(in->mods[k], cache[b], in->modn[k])) drop = 1;
         if (!drop) n += snprintf(buf + n, cap - n, ".%.*s", in->modn[k], in->mods[k]);
@@ -695,7 +703,8 @@ static void need_reg32(conv *c, const tok *r)
 static void convert_mem(conv *c, const insn *in)
 {
     tok *t = c->t;
-    int sp = insn_space(in);
+    int orig_sp = insn_space(in);
+    int sp = orig_sp == SP_CONST ? SP_GLOBAL : orig_sp; /* module .const variables live in the global window */
     addr a;
     if (!find_addr(c, in, &a)) fail(c, t[in->op].line, "memory instruction without an address");
     if (a.var && a.var->space == SP_TEX) fail(c, t[in->op].line, "texture reference used as address");
@@ -732,6 +741,12 @@ static void convert_mem(conv *c, const insn *in)
             putf(c, "cvt.u64.u32 %%pxa, %.*s;\n\tadd.u64 %%pxa, %%pxa, %%pxb;\n\t", t[a.base].n, t[a.base].s);
         } else {
             putf(c, "add.u64 %%pxa, %%pxb, %lld;\n\t", fake_off);
+        }
+        if (orig_sp == SP_CONST) {
+            copy_to(c, t[in->op].s);
+            opcode_with_space(in, SP_GLOBAL, buf, sizeof buf);
+            put(c, buf, strlen(buf));
+            skip_to(c, tend(&t[in->op]));
         }
         copy_to(c, t[ab].s);
         if (a.is_reg && a.off) putf(c, "[%%pxa+%lld]", a.off);
@@ -770,7 +785,8 @@ static void convert_mem(conv *c, const insn *in)
         put_variant(c, in, "%pxl", buf, &a, "[%pxw]", 0);
     }
     /* global part: the generic opcode is valid with the real 64-bit generic address */
-    snprintf(buf, sizeof buf, "%.*s", t[in->op].n, t[in->op].s);
+    if (orig_sp == SP_CONST) opcode_with_space(in, SP_GLOBAL, buf, sizeof buf);
+    else snprintf(buf, sizeof buf, "%.*s", t[in->op].n, t[in->op].s);
     put_variant(c, in, "%pxg", buf, &a, "[%pxa]", 1);
     skip_to(c, tend(&t[in->i1 - 1]));
 }
@@ -988,7 +1004,7 @@ static void emit(conv *c)
         } else if (punct(&t[i], '}')) {
             depth--;
         } else if (t[i].type == T_DIR && parse_decl_head(c, i, e, &d)) {
-            if (depth == 0 && d.space == SP_GLOBAL && !d.tex) {
+            if (depth == 0 && (d.space == SP_GLOBAL || d.space == SP_CONST) && !d.tex) {
                 copy_to(c, t[i].s);
                 put(c, "// moved to the window:", 23);
                 for (int k = d.first_name; k < e; k++) {
